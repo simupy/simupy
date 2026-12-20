@@ -1,6 +1,8 @@
 import pytest
 import numpy as np
 import numpy.testing as npt
+from simupy.block_diagram import BlockDiagram, DEFAULT_INTEGRATOR_OPTIONS
+from simupy.systems import DynamicalSystem
 from simupy.systems import (SwitchedSystem, need_state_equation_function_msg,
                             need_output_equation_function_msg,
                             zero_dim_output_msg, full_state_output)
@@ -184,3 +186,103 @@ def test_update_equation_function(switch_fixture):
     if len(switch_fixture[0]) > 1:
         with pytest.warns(UserWarning):
             sys.update_equation_function(np.random.rand(1), bounds_min)
+
+def test_switched_system_integrates_in_block_diagram():
+    switch = SwitchedSystem(
+        state_equations_functions=[
+            lambda t, x: np.array([1.0]),
+            lambda t, x: np.array([2.0]),
+        ],
+        event_variable_equation_function=lambda t, x: t,
+        event_bounds=[2.0],
+        dim_state=1,
+        initial_condition=[0.0],
+    )
+    diagram = BlockDiagram(switch)
+
+    assert diagram.num_events == 1
+    result = diagram.simulate([1.0, 3.0])
+    npt.assert_allclose(result.t[[0, -1]], [1.0, 3.0])
+    npt.assert_allclose(result.x[-1], [3.0], atol=1e-8)
+    npt.assert_allclose(result.y[-1], [3.0], atol=1e-8)
+
+
+def test_switch_initialization_uses_supplied_state_and_time():
+    switch = SwitchedSystem(
+        state_equations_functions=lambda t, x: np.array([1.0]),
+        output_equations_functions=[lambda t, x: x, lambda t, x: 2 * x],
+        event_variable_equation_function=lambda t, x: t,
+        event_bounds=[2.0],
+        dim_state=1,
+        initial_condition=[0.0],
+    )
+    npt.assert_array_equal(switch.prepare_to_integrate(3.0, np.array([4.0])), [8.0])
+    switch.prepare_to_integrate()
+    assert switch.condition_idx == 0
+
+
+def test_memoryless_switch_uses_connected_input():
+    feeder = DynamicalSystem(
+        state_equation_function=lambda t, x: np.array([1.0]),
+        dim_state=1,
+        initial_condition=[-1.4],
+    )
+    switch = SwitchedSystem(
+        output_equations_functions=[
+            lambda t, u: np.array([-1.0]),
+            lambda t, u: np.array([1.0]),
+        ],
+        event_variable_equation_function=lambda t, u: u[0],
+        event_bounds=[0.0],
+        dim_input=1,
+        dim_output=1,
+    )
+    diagram = BlockDiagram(feeder, switch)
+    diagram.connect(feeder, switch)
+    result = diagram.simulate(
+        [1.0, 3.0],
+        integrator_options={**DEFAULT_INTEGRATOR_OPTIONS, "max_step": 0.1},
+    )
+    npt.assert_allclose(result.t[[0, -1]], [1.0, 3.0])
+    npt.assert_allclose(result.x[-1], [0.6], atol=1e-10)
+    npt.assert_array_equal(result.y[[0, -1], 1], [-1.0, 1.0])
+
+def test_prepare_does_not_dispatch_event_update_to_subclass():
+    class NoUpdateAtInit(SwitchedSystem):
+        def update_equation_function(self, *args, **kwargs):
+            pytest.fail("initialization dispatched the event update")
+
+    switch = NoUpdateAtInit(
+        state_equations_functions=lambda t, x: np.array([1.0]),
+        event_variable_equation_function=lambda t, x: t,
+        event_bounds=[2.0],
+        dim_state=1,
+        initial_condition=[0.0],
+    )
+    assert switch.prepare_to_integrate() is None
+    assert switch.condition_idx == 0
+    npt.assert_array_equal(switch.prepare_to_integrate(3.0, np.array([4.0])), [4.0])
+    assert switch.condition_idx == 1
+
+
+def test_switch_reinitializes_for_repeated_simulations():
+    switch = SwitchedSystem(
+        state_equations_functions=[
+            lambda t, x: np.array([1.0]),
+            lambda t, x: np.array([2.0]),
+        ],
+        event_variable_equation_function=lambda t, x: t,
+        event_bounds=[2.0],
+        dim_state=1,
+        initial_condition=[0.0],
+    )
+    diagram = BlockDiagram(switch)
+
+    for t0, tf, expected in [(1.0, 3.0, 3.0), (2.5, 3.0, 1.0),
+                             (1.0, 1.5, 0.5), (1.0, 3.0, 3.0)]:
+        result = diagram.simulate(
+            [t0, tf],
+            integrator_options={**DEFAULT_INTEGRATOR_OPTIONS, "max_step": 0.1},
+        )
+        npt.assert_allclose(result.t[[0, -1]], [t0, tf])
+        npt.assert_allclose(result.x[-1], [expected], atol=1e-8)
