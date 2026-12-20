@@ -260,6 +260,7 @@ class SwitchedSystem(DynamicalSystem):
         self.dim_input = dim_input
         self.dim_output = dim_output or dim_state
         self.event_bounds = event_bounds
+        self.num_events = 1  # The boundary polynomial is one event channel.
 
         self.state_equations_functions = np.empty(self.n_conditions,
                                                   dtype=object)
@@ -330,13 +331,16 @@ class SwitchedSystem(DynamicalSystem):
             axis=1
         )
 
-    def update_equation_function(self, *args):
+    def _set_initial_condition_idx(self, event_var):
+        self.condition_idx = np.where(np.all(np.r_[
+                np.c_[[[True]], event_var >= self.event_bounds],
+                np.c_[event_var <= self.event_bounds, [[True]]]
+                ], axis=0))[0][0]
+
+    def update_equation_function(self, *args, event_channels=None):
         event_var = self.event_variable_equation_function(*args)
-        if self.condition_idx is None: 
-            self.condition_idx = np.where(np.all(np.r_[
-                    np.c_[[[True]], event_var >= self.event_bounds],
-                    np.c_[event_var <= self.event_bounds, [[True]]]
-                    ], axis=0))[0][0]
+        if self.condition_idx is None:
+            self._set_initial_condition_idx(event_var)
             return
         sq_dist = (event_var - self.event_bounds)**2
         crossed_root_idx = np.where(sq_dist == np.min(sq_dist))[1][0]
@@ -351,16 +355,20 @@ class SwitchedSystem(DynamicalSystem):
                           "condition_idx", UserWarning)
         return self.state_update_equation_function(*args)
 
-    def prepare_to_integrate(self):
-        if self.dim_state:
-            event_var = self.event_variable_equation_function(0, 
-                self.initial_condition)
-            self.condition_idx = np.where(np.all(np.r_[
-                    np.c_[[[True]], event_var >= self.event_bounds],
-                    np.c_[event_var <= self.event_bounds, [[True]]]
-                    ], axis=0))[0][0]
-        else:
-            self.condition_idx = None
+    def prepare_to_integrate(self, t0=None, state_or_input=None):
+        # Keep the no-argument initializer used by standalone callers.
+        legacy_call = t0 is None
+        if legacy_call:
+            if not self.dim_state:
+                self.condition_idx = None
+                return
+            t0 = 0
+        if self.dim_state and state_or_input is None:
+            state_or_input = self.initial_condition
+        args = (t0, state_or_input) if self.dim_state or self.dim_input else (t0,)
+        self._set_initial_condition_idx(self.event_variable_equation_function(*args))
+        if not legacy_call:
+            return self.output_equation_function(*args)
 
 
 class LTISystem(DynamicalSystem):
