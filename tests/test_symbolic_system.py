@@ -2,6 +2,7 @@ import pytest
 import numpy as np
 import sympy as sp
 import numpy.testing as npt
+from simupy.block_diagram import BlockDiagram, DEFAULT_INTEGRATOR_OPTIONS
 from simupy.systems.symbolic import DynamicalSystem, dynamicsymbols
 from simupy.systems import (need_state_equation_function_msg,
                             zero_dim_output_msg)
@@ -51,3 +52,20 @@ def test_output_equation_function_kwarg():
         sys.output_equation_function(args[0], args[1:]).squeeze(),
         np.r_[args[1]**2 + args[2]**2, np.arctan2(args[2], args[1])]
     )
+
+
+def test_symbolic_system_in_block_diagram():
+    q, v = dynamicsymbols('q v')
+    system = DynamicalSystem(
+        Array([v, -q]), Array([q, v]),
+        input_=Array([], (0,)), initial_condition=[1., 0.],
+    )
+    diagram = BlockDiagram(system)
+    assert diagram.num_events == 0
+
+    options = dict(DEFAULT_INTEGRATOR_OPTIONS, max_step=0.02)
+    result = diagram.simulate([0., 0.7], integrator_options=options)
+    npt.assert_allclose(result.t[[0, -1]], [0., 0.7], atol=1e-8, rtol=0)
+    expected = [np.cos(0.7), -np.sin(0.7)]
+    npt.assert_allclose(result.x[-1], expected, atol=1e-8, rtol=0)
+    npt.assert_allclose(result.y[-1], expected, atol=1e-8, rtol=0)
