@@ -14,6 +14,8 @@ DEFAULT_CODE_GENERATOR_ARGS = {
 
 
 class DynamicalSystem(DynamicalSystemBase):
+    num_events = 0
+
     def __init__(self, state_equation=None, state=None, input_=None,
                  output_equation=None, constants_values={}, dt=0,
                  initial_condition=None, code_generator=None,
